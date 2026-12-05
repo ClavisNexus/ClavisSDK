@@ -122,7 +122,7 @@ const TOOLS = [
   {
     name: "clavis_card_checkout",
     description:
-      "Open the checkout URL for the signature card (Passkey). Needs a current place of incorporation and the customer's consent to provide billing data to the payment provider. Call once without consent_billing_data to get the consent statement, show it to the customer, and call again only if they consent.",
+      "Open the checkout URL (Passkey). For an Org on Free and Pro it buys Pro: an Owner only, with a current place of incorporation and the customer's agreement to the purchase terms and monthly automatic renewal. Call once without agree_auto_renewal to get the terms, show them to the customer, and call again only if they agree. For an Org on the earlier card plans it buys the signature card, with consent_billing_data in the same way.",
     inputSchema: {
       type: "object",
       properties: {
@@ -130,17 +130,22 @@ const TOOLS = [
         offer: {
           type: "string",
           enum: ["meter", "bundle"],
-          description: "meter (pay per use, default) or bundle (monthly bundle).",
+          description: "Signature card only: meter (pay per use, default) or bundle (monthly bundle).",
         },
         lang: {
           type: "string",
           enum: ["en", "ja"],
-          description: "Language of the consent statement shown to the customer (default en). The purchase record keeps this language.",
+          description: "Language of the purchase terms or the consent statement shown to the customer (default en). The purchase record keeps this language.",
+        },
+        agree_auto_renewal: {
+          type: "boolean",
+          description:
+            "Pro: true only after the customer (a human) has read the purchase terms and agreed to them and to monthly automatic renewal. Ask them; never set it on their behalf.",
         },
         consent_billing_data: {
           type: "boolean",
           description:
-            "true only after the customer (a human) has read the consent statement and consented. Ask them; never set it on their behalf.",
+            "Signature card only: true only after the customer (a human) has read the consent statement and consented. Ask them; never set it on their behalf.",
         },
       },
       required: ["org_id"],
@@ -394,6 +399,7 @@ async function dispatch(client: SetupClient, name: string, args: Record<string, 
       return client.cardCheckout(String(args.org_id), {
         offer: args.offer === "bundle" ? "bundle" : "meter",
         lang: checkoutLang(args.lang),
+        agreeAutoRenewal: args.agree_auto_renewal === true,
         consentBillingData: args.consent_billing_data === true,
       });
     case "clavis_app_register":

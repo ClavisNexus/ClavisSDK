@@ -49,8 +49,8 @@ clavis org-anchor-plan example.com "Example Org" --incorporation JP --accept-cus
 # passkey, then org-anchor-finish, then publish DNS, then org-verify-anchor
 clavis org-verify-anchor --domain example.com --nonce <nonce> --incorporation JP --accept-customer-terms
 clavis card-checkout <orgId>
-# Show the customer the consent statement in human.message, and continue only after they consent
-clavis card-checkout <orgId> --consent-billing-data
+# Show the customer the purchase terms in human.message, and continue only after they agree
+clavis card-checkout <orgId> --agree-auto-renewal
 clavis app-register --org <orgId> --host app.example.com --name "My App"
 clavis app-host-plan <orgId> <appId>
 clavis app-verify-host <orgId> <appId>
@@ -91,9 +91,29 @@ clavis incorporation-set <orgId> --incorporation JP --accept-customer-terms
 - Agreement to the new versions needs `--accept-customer-terms` (MCP: `clavis_incorporation_set`).
 - Declaring the current place again continues even when that region is closed.
 
+### Buying Pro
+
+For an Org on Free and Pro, `card-checkout` buys Pro. After the passkey, the card checkout opens in the browser, and a person enters the card. Only a checkout URL on `https://checkout.stripe.com` is opened.
+
+```bash
+clavis card-checkout <orgId>
+# Show the customer the purchase terms in human.message, and continue only after they agree
+clavis card-checkout <orgId> --agree-auto-renewal
+```
+
+- Only an Owner of the Org can buy. Otherwise `error` starts with `owner_only`.
+- The place of incorporation must already be declared against the current versions. When it is missing, `error` is `incorporation_required` or `incorporation_stale`.
+- The purchase needs the customer's own agreement. Run the command once without `--agree-auto-renewal`; `error` is `purchase_terms_not_accepted`. Its `human.message` (`needs_human: terms`) carries the same purchase terms the developers purchase screen shows: seller, price, tax, when you pay, payment method, start, renewal and cancellation, withdrawal and refunds, and price changes. It also carries links to the Customer Terms, the DPA and the commerce disclosure, the statements of agreement, and the Customer Terms and DPA versions. Show all of it to the customer, and run again with `--agree-auto-renewal` (MCP: `agree_auto_renewal: true`) only after they agree. An agent does not set the flag itself.
+- `--lang ja` shows the purchase terms in Japanese (the default is English). The purchase record is tied to the wording in the language that was shown.
+- When checkout is not open, `error` says why before any passkey:
+  - `already_subscribed`, `payment_overdue` or `checkout_pending` for the Org's current purchase
+  - `checkout_closed` with the date it opens, for an Org younger than 7 days or held after a payment dispute
+- `clavis status` shows `plan` (`free`, `pro` or `business`) and `plan_status`. `plan_status` stays `pending` until the payment is confirmed.
+- The buyer manages billing or cancels on developers.
+
 ### Buying the signature card
 
-After the passkey, signature-card checkout opens in the browser. A person enters the card.
+An Org created on the earlier card plans buys the signature card with the same command. After the passkey, the checkout opens in the browser. A person enters the card.
 
 ```bash
 clavis card-checkout <orgId>
@@ -168,8 +188,8 @@ clavis lex-subject-erase <orgId> <subject>
 
 ### What this CLI covers
 
-- `clavis status` returns the Org, apps, host confirmation, the use declaration, the app's accepted regions (`accepted_regions` only when the list is narrowed), the signature card (`signature_card_blockers` is what holds it back) and the place of incorporation. Check the ledger subscription on developers.
-- `clavis card-checkout` opens checkout for the signature card. Subscribe to the ledger card on developers.
+- `clavis status` returns the Org, apps, host confirmation, the use declaration, the app's accepted regions (`accepted_regions` only when the list is narrowed), the plan for an Org on Free and Pro (`plan`, `plan_status`), the signature card (`signature_card_blockers` is what holds it back) and the place of incorporation. Check the ledger subscription on developers.
+- `clavis card-checkout` opens checkout for Pro, or for the signature card on the earlier card plans. Subscribe to the ledger card on developers.
 - `--use` on `declaration-set` accepts `signature` and `ledger`. The CLI takes one per run, and that declaration replaces the previous one. To declare more than one feature for one app, use the `uses` array in MCP, or developers.
 - `clavis policy-bootstrap <orgId>` creates the Org policy, with a passkey. `app-register` runs it for you, so you need it on its own only when the policy is missing. A policy already in place returns `already_active: true` and opens no passkey.
 
@@ -182,7 +202,7 @@ const setup = createSetupClient();
 const status = await setup.status();
 ```
 
-When a tool response carries `needs_human: passkey | payment | dns | login | terms`, a person has to act. `terms` is an agreement only the customer can give: the Customer Terms, or providing data for a card checkout.
+When a tool response carries `needs_human: passkey | payment | dns | login | terms`, a person has to act. `terms` is an agreement only the customer can give: the Customer Terms, the purchase terms and automatic renewal of Pro, or providing data for a card checkout.
 
 Registering a signature request and reading its completion are [`@clavis.nexus/app`](https://www.npmjs.com/package/@clavis.nexus/app).
 

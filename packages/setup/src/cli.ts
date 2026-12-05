@@ -18,6 +18,7 @@ function usage(): never {
   clavis org-verify-anchor --domain D --nonce N --incorporation CODE --accept-customer-terms [--name N]
   clavis policy-bootstrap <orgId>
   clavis incorporation-set <orgId> --incorporation CODE --accept-customer-terms
+  clavis card-checkout <orgId> --agree-auto-renewal [--lang en|ja]
   clavis card-checkout <orgId> --consent-billing-data [--offer meter|bundle] [--lang en|ja]
   clavis app-register --org O --host H --name N [--redirect /done] [--agreements]
   clavis app-host-plan <orgId> <appId>
@@ -42,7 +43,8 @@ org-anchor-plan and org-verify-anchor need both flags. --incorporation is the Or
 --accept-customer-terms records that the customer agrees to the Customer Terms and the DPA for this Org. That is the customer's decision: pass it only after they agree. It is never on by default.
 A place of incorporation that is closed to new Orgs right now is refused before Passkey.
 incorporation-set declares the place again after the Customer Terms change (status shows terms_current false). It needs the customer's agreement too.
-card-checkout needs --consent-billing-data: the customer's consent to provide billing data to the payment provider. Run it once without the flag to get the statement to show them.
+card-checkout buys Pro for an Org on Free and Pro, and needs --agree-auto-renewal: the customer's agreement to the purchase terms and monthly automatic renewal. Run it once without the flag to get the terms to show them. Only an Owner can buy.
+For an Org on the earlier card plans it buys the signature card, and needs --consent-billing-data: the customer's consent to provide billing data to the payment provider.
 Secrets stay in ~/.config/clavis/apps/<appId>/ (mode 0600). Command output includes the file path. emit-env needs CLAVIS_TRUST_ROOT set to the Clavis Master public JWK (docs.clavis.nexus); it checks that the trust documents chain to it before writing CLAVIS_TRUST_ROOT for @clavis.nexus/app.
 app-regions-set chooses where the App accepts new connections from: JP, US, GB, EEA (comma-separated). --all accepts every region Clavis accepts. People already connected keep using the App.
 app-lex-document has Clavis take a snapshot of the org's terms or privacy notice (from the App's confirmed host or the org's domain); put the sha256 it returns in the profile's documents. app-lex-profile-set sets what Connect shows when the App asks for an agreement, with Passkey (--clear removes it).

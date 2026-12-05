@@ -31,6 +31,18 @@ export function assertCardCheckoutBrowserUrl(raw: string): string {
   return u.toString();
 }
 
+/** The Pro checkout URL: only Stripe Checkout's own origin is opened. */
+export function assertStripeCheckoutBrowserUrl(raw: string): string {
+  const u = parseBrowserUrl(raw);
+  if (u.protocol !== "https:") {
+    throw new Error("only https URLs may be opened in a browser");
+  }
+  if (u.origin !== "https://checkout.stripe.com") {
+    throw new Error("checkout URL host is not allowed");
+  }
+  return u.toString();
+}
+
 /** Open only a URL on the given origin. http is accepted on a loopback host only. */
 export function assertOriginBrowserUrl(raw: string, origin: string): string {
   const u = parseBrowserUrl(raw);

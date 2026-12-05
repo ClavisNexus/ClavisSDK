@@ -36,7 +36,10 @@ export function orgCreationTermsFromArgs(args: string[]): OrgCreationTerms {
   };
 }
 
-/** Consent to provide billing data is recorded only with --consent-billing-data. It is never on by default. */
+/**
+ * Agreement to the Pro purchase terms and monthly automatic renewal is recorded only with --agree-auto-renewal, and consent to
+ * provide billing data for the signature card only with --consent-billing-data. Neither is ever on by default.
+ */
 export function cardCheckoutOptionsFromArgs(
   args: string[],
 ): { ok: true; options: CardCheckoutOptions } | { ok: false; error: string } {
@@ -53,6 +56,7 @@ export function cardCheckoutOptionsFromArgs(
     options: {
       ...(offer ? { offer } : {}),
       ...(lang ? { lang } : {}),
+      ...(hasFlag(args, "--agree-auto-renewal") ? { agreeAutoRenewal: true } : {}),
       consentBillingData: hasFlag(args, "--consent-billing-data"),
     },
   };
