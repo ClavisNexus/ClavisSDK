@@ -369,8 +369,11 @@ export function createSetupClient(options: CreateSetupClientOptions = {}): Setup
     },
 
     async status() {
-      const session = await client.getSession();
-      const report = await buildSetupStatus({ origins, session });
+      // As requireSession does: the token goes only to the origins it was saved with, whatever the env names now
+      const stored = await loadSession(sessionPath);
+      const report = await buildSetupStatus(
+        stored ? { origins: stored.origins, session: stored.session } : { origins, session: null },
+      );
       return { ok: true, data: report };
     },
 
