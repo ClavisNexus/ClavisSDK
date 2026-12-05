@@ -279,6 +279,34 @@ export async function postCardCheckout(
 }
 
 /**
+ * POST /orgs/:org/billing/checkout — start the Pro checkout for an Org on Free and Pro, with a receipt for
+ * `org.billing.pro_checkout@1`. agreeAutoRenewal says the buyer read the purchase terms and agreed to monthly automatic
+ * renewal. The caller passes true only after confirming that with them.
+ */
+export async function postProCheckout(
+  apiOrigin: string,
+  bearer: string,
+  orgId: string,
+  args: {
+    agreeAutoRenewal: true;
+    /** The language the purchase terms were shown in. */
+    uiLocale: string;
+    receipt: Receipt;
+  },
+): Promise<{ url: string; currency?: string; monthly_base_cents?: number; overage_ceiling_cents?: number }> {
+  return apiJson(apiOrigin, `/orgs/${encodeURIComponent(orgId)}/billing/checkout`, {
+    method: "POST",
+    bearer,
+    body: {
+      tier: "pro",
+      consent: { auto_renewal: args.agreeAutoRenewal },
+      ui_locale: args.uiLocale,
+      receipt: args.receipt,
+    },
+  });
+}
+
+/**
  * Have the verifier check that the trust surface's documents, the aggregate JWKS and the catalog,
  * chain to the Master public JWK given, and return that JWK as JSON: the value to put in the app's
  * `trustRoot`.

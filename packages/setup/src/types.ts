@@ -1,6 +1,7 @@
 /**
  * Steps that require a human (browser or infrastructure).
- * `terms` is an agreement only the customer can give: the Customer Terms, or the provision of billing data for a card checkout.
+ * `terms` is an agreement only the customer can give: the Customer Terms, the terms of a purchase and its automatic renewal, or
+ * the provision of billing data for a card checkout.
  */
 export type NeedsHuman = "passkey" | "payment" | "dns" | "login" | "terms";
 
@@ -96,7 +97,28 @@ export type OrgCardIncorporation = {
   terms_current: boolean;
 };
 
+/**
+ * The plan of an Org on Free and Pro. `checkout_open` says whether the session's account can start a Pro checkout now. When
+ * checkout waits only on the Org's age or on a hold after a payment dispute, `checkout_opens_at` (unix seconds) and
+ * `checkout_wait` say until when and why.
+ */
+export type OrgPricingView = {
+  plan: "free" | "pro" | "business";
+  status: "free" | "pending" | "active" | "past_due" | "canceled";
+  checkout_open: boolean;
+  business_checkout_open?: boolean;
+  /** Whether the session's account bought the plan and can manage or cancel it on developers. */
+  portal_open: boolean;
+  cancel_at_period_end: boolean;
+  period_end: number | null;
+  overage_ceiling_cents: number;
+  checkout_opens_at?: number | null;
+  checkout_wait?: "age" | "hold" | null;
+};
+
 export type OrgCardView = {
+  /** Present for an Org on Free and Pro. Absent for an Org on the earlier card plans. */
+  pricing?: OrgPricingView;
   billing_sub: string;
   month: string;
   suspended: boolean;
@@ -118,6 +140,9 @@ export type SetupStatusReport = {
     signature_card: "unknown" | "active" | "inactive";
     /** What holds the signature card back, when `signature_card` is `inactive`. */
     signature_card_blockers?: string[];
+    /** For an Org on Free and Pro: its plan, and the state of the purchase (`pending` until the payment is confirmed). */
+    plan?: OrgPricingView["plan"];
+    plan_status?: OrgPricingView["status"];
     /** The place of incorporation. Null means none is declared. It is left out when the card could not be read. */
     incorporation?: { code: string; terms_current: boolean } | null;
     apps: Array<{

@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { assertCardCheckoutBrowserUrl, assertOriginBrowserUrl } from "./safe-browser-url.js";
+import { assertCardCheckoutBrowserUrl, assertOriginBrowserUrl, assertStripeCheckoutBrowserUrl } from "./safe-browser-url.js";
+
+describe("assertStripeCheckoutBrowserUrl", () => {
+  it("allows only Stripe Checkout's origin", () => {
+    expect(assertStripeCheckoutBrowserUrl("https://checkout.stripe.com/c/pay/cs_test_1#fid")).toBe("https://checkout.stripe.com/c/pay/cs_test_1#fid");
+    for (const url of [
+      "https://checkout.stripe.com.evil.example/x",
+      "https://evil.checkout.stripe.com/x",
+      "https://billing.stripe.com/p/session/x",
+      "https://checkout.stripe.com:8443/x",
+      "https://buy.polar.sh/x",
+    ]) {
+      expect(() => assertStripeCheckoutBrowserUrl(url), url).toThrow(/not allowed/);
+    }
+    expect(() => assertStripeCheckoutBrowserUrl("http://checkout.stripe.com/x")).toThrow(/https/);
+    const withCredentials = new URL("https://checkout.stripe.com/x");
+    withCredentials.username = "u";
+    withCredentials.password = "p";
+    expect(() => assertStripeCheckoutBrowserUrl(withCredentials.href)).toThrow(/credentials/);
+  });
+});
 
 describe("assertCardCheckoutBrowserUrl", () => {
   it("allows the card checkout host and its subdomains", () => {

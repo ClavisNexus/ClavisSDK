@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardCheckoutOptionsFromArgs } from "./cli-args.js";
-import { orgCardCheckoutStatement, orgCardIncorporationStatement } from "./statements.js";
+import { orgCardCheckoutStatement, orgCardIncorporationStatement, orgProCheckoutStatement } from "./statements.js";
 import { saveSession } from "./session-store.js";
 import { createSetupClient } from "./setup-client.js";
-import type { OrgCardView, SetupOrigins } from "./types.js";
+import type { OrgCardView, OrgPricingView, SetupOrigins } from "./types.js";
 
 const origins: SetupOrigins = {
   apiOrigin: "https://api.test",
@@ -124,6 +124,147 @@ describe("card statements", () => {
       customer_terms: VERSION,
       dpa: VERSION,
     });
+    expect(orgProCheckoutStatement(base)).toEqual({
+      type: "org.billing.pro_checkout@1",
+      org: ORG,
+      customer_terms: VERSION,
+      dpa: VERSION,
+    });
+  });
+});
+
+describe("cardCheckout for an Org on Free and Pro", () => {
+  const STRIPE_URL = "https://checkout.stripe.com/c/pay/cs_test_1";
+  const pricing = (over: Partial<OrgPricingView> = {}): OrgPricingView => ({
+    plan: "free",
+    status: "free",
+    checkout_open: true,
+    portal_open: false,
+    cancel_at_period_end: false,
+    period_end: null,
+    overage_ceiling_cents: 0,
+    checkout_opens_at: null,
+    checkout_wait: null,
+    ...over,
+  });
+  function proRoutes(
+    view: OrgPricingView,
+    opts: { role?: string; closed?: string[]; checkout?: { status?: number; body: unknown } } = {},
+  ): Route {
+    return (c) => {
+      if (c.path === `/orgs/${ORG}/card`) return { body: cardView({ pricing: view }) };
+      if (c.path === `/orgs/${ORG}`) return { body: { org_id: ORG, role: opts.role ?? "owner", setup_complete: true } };
+      if (c.path === "/orgs/regions") return { body: { payload: { closed_incorporations: opts.closed ?? [] } } };
+      if (c.path === `/orgs/${ORG}/billing/checkout`) return opts.checkout ?? { body: { url: STRIPE_URL, currency: "usd" } };
+      return ceremony(c);
+    };
+  }
+
+  it("shows the purchase terms the developers screen shows and asks for the customer's agreement before Passkey", async () => {
+    stubApi(proRoutes(pricing()));
+    const out = await client().cardCheckout(ORG);
+    expect(out).toMatchObject({ ok: false, error: "purchase_terms_not_accepted", human: { needs_human: "terms" } });
+    const lines = ((!out.ok && out.human?.message) || "").split("\n");
+    expect(lines).toContain("Seller: DeepDive, Inc.");
+    expect(lines).toContain("Price: USD 25 per month, excluding tax. New usage stops at the included limits. There are no additional usage charges.");
+    expect(lines.find((l) => l.startsWith("Renewal and cancellation: "))).toContain("“Manage billing or cancel”");
+    expect(lines.find((l) => l.startsWith("Withdrawal and refunds: "))).toMatch(
+      /When we refund \(Customer Terms, section 3\): https:\/\/legal\.clavis\.nexus\/en\/customer-terms#section-3$/,
+    );
+    expect(lines).toEqual(expect.arrayContaining([
+      "Customer Terms: https://legal.clavis.nexus/en/customer-terms",
+      "Data Processing Agreement (DPA): https://legal.clavis.nexus/en/dpa",
+      "Commerce disclosure: https://legal.clavis.nexus/en/commerce-disclosure",
+      "For this organisation, I agree to the Customer Terms.",
+      "I have read the Data Processing Agreement (DPA), which forms part of the Customer Terms.",
+      "I accept these terms and agree to monthly automatic renewal.",
+      `This purchase is made under Customer Terms ${VERSION} and DPA ${VERSION}.`,
+    ]));
+    expect(lines.at(-1)).toContain("--agree-auto-renewal");
+    expect(paths()).toEqual([`GET /orgs/${ORG}/card`, `GET /orgs/${ORG}`, "GET /orgs/regions"]);
+  });
+
+  it("shows the purchase terms in Japanese for lang ja", async () => {
+    stubApi(proRoutes(pricing()));
+    const out = await client().cardCheckout(ORG, { lang: "ja" });
+    const lines = ((!out.ok && out.human?.message) || "").split("\n");
+    expect(lines).toEqual(expect.arrayContaining([
+      "販売事業者：株式会社DeepDive",
+      "特定商取引法に基づく表記：https://legal.clavis.nexus/ja/commerce-disclosure",
+      "この組織について、組織の契約に同意します。",
+      "上記の内容を確認し、毎月の自動更新に同意します。",
+    ]));
+  });
+
+  it("signs the Pro purchase with Passkey and opens only Stripe Checkout", async () => {
+    stubApi(proRoutes(pricing()));
+    const out = await client().cardCheckout(ORG, { agreeAutoRenewal: true, lang: "ja" });
+    expect(out).toMatchObject({ ok: true, data: { url: STRIPE_URL, human: { needs_human: "payment", open_url: STRIPE_URL } } });
+    expect(bodyOf("/webauthn/authentication/ceremony/start")).toEqual({
+      statement: orgProCheckoutStatement({ org: ORG, customerTerms: VERSION, dpa: VERSION }),
+      return_to: "https://developers.test/developers/setup/ceremony",
+    });
+    expect(bodyOf(`/orgs/${ORG}/billing/checkout`)).toEqual({
+      tier: "pro",
+      consent: { auto_renewal: true },
+      ui_locale: "ja",
+      receipt: RECEIPT,
+    });
+    expect(paths()).not.toContain(`POST /orgs/${ORG}/card/checkout`);
+  });
+
+  it("rejects a checkout URL off Stripe Checkout's origin", async () => {
+    const withCredentials = new URL("https://checkout.stripe.com/x");
+    withCredentials.username = "user";
+    withCredentials.password = "pw";
+    for (const url of ["https://checkout.stripe.com.evil.example/x", "https://buy.polar.sh/c/1", withCredentials.href]) {
+      calls = [];
+      stubApi(proRoutes(pricing(), { checkout: { body: { url } } }));
+      const out = await client().cardCheckout(ORG, { agreeAutoRenewal: true });
+      expect(out.ok, url).toBe(false);
+    }
+  });
+
+  it("lets only an Owner buy, before Passkey", async () => {
+    stubApi(proRoutes(pricing(), { role: "admin" }));
+    const out = await client().cardCheckout(ORG, { agreeAutoRenewal: true });
+    expect(!out.ok && out.error).toMatch(/^owner_only/);
+    expect(paths()).toEqual([`GET /orgs/${ORG}/card`, `GET /orgs/${ORG}`]);
+  });
+
+  it("says why checkout is not open, before Passkey", async () => {
+    const at = Date.UTC(2026, 11, 9, 10, 30) / 1000;
+    const cases: Array<[Partial<OrgPricingView>, RegExp]> = [
+      [{ checkout_open: false, checkout_opens_at: at, checkout_wait: "age" }, /^checkout_closed — an Org can subscribe 7 days after it was created, from 2026-12-09T10:30:00\.000Z\.$/],
+      [{ checkout_open: false, checkout_opens_at: at, checkout_wait: "hold" }, /^checkout_closed — after a payment dispute or fraud report/],
+      [{ checkout_open: false }, /^checkout_closed — Pro checkout is not open right now\.$/],
+      [{ checkout_open: false, plan: "pro", status: "active" }, /^already_subscribed/],
+      [{ checkout_open: false, status: "past_due" }, /^payment_overdue/],
+      [{ checkout_open: false, status: "pending" }, /^checkout_pending/],
+    ];
+    for (const [over, error] of cases) {
+      calls = [];
+      stubApi(proRoutes(pricing(over)));
+      const out = await client().cardCheckout(ORG, { agreeAutoRenewal: true });
+      expect(!out.ok && out.error).toMatch(error);
+      expect(paths()).toEqual([`GET /orgs/${ORG}/card`]);
+    }
+  });
+
+  it("needs a current place of incorporation, open to purchases, before Passkey", async () => {
+    stubApi((c) => (c.path === `/orgs/${ORG}/card` ? { body: cardView({ pricing: pricing(), incorporation: null }) } : proRoutes(pricing())(c)));
+    expect(await client().cardCheckout(ORG, { agreeAutoRenewal: true })).toMatchObject({ ok: false, error: "incorporation_required" });
+    calls = [];
+    stubApi(proRoutes(pricing(), { closed: ["JP"] }));
+    const closed = await client().cardCheckout(ORG, { agreeAutoRenewal: true });
+    expect(!closed.ok && closed.error).toMatch(/^region_closed — .*JP/);
+    expect(paths()).not.toContain("POST /webauthn/authentication/ceremony/start");
+  });
+
+  it("says what the API refused after Passkey", async () => {
+    stubApi(proRoutes(pricing(), { checkout: { status: 409, body: { error: "SUBSCRIPTION_EXISTS", message: "SUBSCRIPTION_EXISTS" } } }));
+    const out = await client().cardCheckout(ORG, { agreeAutoRenewal: true });
+    expect(!out.ok && out.error).toMatch(/^subscription_exists/);
   });
 });
 
@@ -294,6 +435,18 @@ describe("status", () => {
     expect(out.ok && out.data.orgs[0]?.signature_card_blockers).toBeUndefined();
   });
 
+  it("reports the plan of an Org on Free and Pro", async () => {
+    const card = cardView({
+      pricing: {
+        plan: "pro", status: "active", checkout_open: false, portal_open: true, cancel_at_period_end: false,
+        period_end: 1_800_000_000, overage_ceiling_cents: 0,
+      },
+    });
+    stubApi(statusRoutes(card));
+    const out = await client().status();
+    expect(out.ok && out.data.orgs[0]).toMatchObject({ plan: "pro", plan_status: "active" });
+  });
+
   it("reports what holds the card back", async () => {
     const card = cardView({ incorporation: null });
     card.capabilities.signature = { ...card.capabilities.signature!, blockers: ["payment_failed"] };
@@ -334,6 +487,14 @@ describe("card-checkout args", () => {
       ok: true,
       options: { offer: "bundle", lang: "ja", consentBillingData: true },
     });
+  });
+
+  it("agrees to the Pro purchase terms only when the flag is present", () => {
+    expect(cardCheckoutOptionsFromArgs([ORG, "--agree-auto-renewal"])).toEqual({
+      ok: true,
+      options: { agreeAutoRenewal: true, consentBillingData: false },
+    });
+    expect(cardCheckoutOptionsFromArgs([ORG, "--agree-auto-renewal=true"])).toEqual({ ok: true, options: { consentBillingData: false } });
   });
 
   it("rejects an unknown offer or language", () => {

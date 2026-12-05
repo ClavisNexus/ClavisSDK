@@ -14,6 +14,10 @@ function signatureCard(card: OrgCardView): Pick<OrgStatus, "signature_card" | "s
   };
 }
 
+function planOf(card: OrgCardView): Pick<OrgStatus, "plan" | "plan_status"> {
+  return card.pricing ? { plan: card.pricing.plan, plan_status: card.pricing.status } : {};
+}
+
 function incorporationOf(card: OrgCardView): OrgStatus["incorporation"] {
   const inc = card.incorporation;
   return inc ? { code: inc.code, terms_current: inc.terms_current === true } : null;
@@ -32,7 +36,7 @@ export async function buildSetupStatus(args: {
 
   for (const org of orgs) {
     let setup_complete = false;
-    let card: Pick<OrgStatus, "signature_card" | "signature_card_blockers" | "incorporation"> = {
+    let card: Pick<OrgStatus, "signature_card" | "signature_card_blockers" | "incorporation" | "plan" | "plan_status"> = {
       signature_card: "unknown",
     };
     let apps: OrgStatus["apps"] = [];
@@ -44,7 +48,7 @@ export async function buildSetupStatus(args: {
     }
     try {
       const view = await api.getCard(args.origins.apiOrigin, args.session.accessToken, org.org_id);
-      card = { ...signatureCard(view), incorporation: incorporationOf(view) };
+      card = { ...signatureCard(view), ...planOf(view), incorporation: incorporationOf(view) };
     } catch {
       card = { signature_card: "unknown" };
     }

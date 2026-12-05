@@ -123,6 +123,16 @@ export function orgCardCheckoutStatement(input: {
   };
 }
 
+/** A Pro purchase for an Org on Free and Pro. It binds the Customer Terms and DPA versions the buyer agreed to. */
+export function orgProCheckoutStatement(input: { org: string; customerTerms: string; dpa: string }): Statement {
+  return {
+    type: "org.billing.pro_checkout@1",
+    org: input.org.trim(),
+    customer_terms: input.customerTerms.trim(),
+    dpa: input.dpa.trim(),
+  };
+}
+
 /** Whether two statements are the same, compared under JCS. */
 export function sameStatement(a: unknown, b: unknown): boolean {
   try {

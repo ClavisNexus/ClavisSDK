@@ -14,10 +14,12 @@ import {
   declarationRegionClosedRefusal,
   incorporationNeededRefusal,
   incorporationSetRefusal,
+  proCheckoutClosedRefusal,
+  proReviewHuman,
   purchaseRegionClosedRefusal,
   type CardCheckoutOptions,
 } from "./card.js";
-import { assertCardCheckoutBrowserUrl, assertOriginBrowserUrl } from "./safe-browser-url.js";
+import { assertCardCheckoutBrowserUrl, assertOriginBrowserUrl, assertStripeCheckoutBrowserUrl } from "./safe-browser-url.js";
 import {
   buildAnchorTxtRecord,
   hashManifestBody,
@@ -30,6 +32,7 @@ import {
   orgCardCheckoutStatement,
   orgCardIncorporationStatement,
   orgLexSubjectEraseStatement,
+  orgProCheckoutStatement,
   orgPolicyBootstrapStatement,
   sameStatement,
   type Statement,
@@ -132,9 +135,10 @@ export type SetupClient = {
     args: { orgId: string } & OrgCreationTerms,
   ): Promise<SetupResult<{ incorporation: OrgCardIncorporation | null; unchanged?: true }>>;
   /**
-   * Open checkout for the signature card. It needs a place of incorporation declared against the
-   * current versions, and the customer's consent to provide billing data. After the passkey, a person
-   * enters the card in the browser.
+   * Open checkout. For an Org on Free and Pro this buys Pro: an Owner, a place of incorporation declared against the current
+   * versions, and the customer's agreement to the purchase terms and monthly automatic renewal (`agreeAutoRenewal`). For an Org
+   * on the earlier card plans it buys the signature card, with the customer's consent to provide billing data. After the
+   * passkey, a person enters the card in the browser.
    */
   cardCheckout(orgId: string, opts?: CardCheckoutOptions): Promise<SetupResult<{ url: string; human: HumanAction }>>;
   appRegister(args: {
@@ -333,6 +337,34 @@ export function createSetupClient(options: CreateSetupClientOptions = {}): Setup
   const origins = originsFromEnv(options.origins);
   const openBrowserFlag = options.openBrowser !== false;
   const sessionPath = options.sessionPath;
+
+  /** Open the checkout URL the API returned once `check` accepts it. The checked URL is returned even when no browser opens. */
+  async function openCheckout(check: () => string): Promise<SetupResult<{ url: string; human: HumanAction }>> {
+    let checkoutUrl: string;
+    try {
+      checkoutUrl = check();
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "checkout_url_rejected" };
+    }
+    if (openBrowserFlag) {
+      try {
+        await openBrowser(checkoutUrl);
+      } catch {
+        // Even when the browser cannot be opened, the checked URL is still returned
+      }
+    }
+    return {
+      ok: true,
+      data: {
+        url: checkoutUrl,
+        human: {
+          needs_human: "payment",
+          message: "Complete card checkout in the browser. Then poll clavis_setup_status.",
+          open_url: checkoutUrl,
+        },
+      },
+    };
+  }
 
   const client: SetupClient = {
     origins,
@@ -601,6 +633,41 @@ export function createSetupClient(options: CreateSetupClientOptions = {}): Setup
       const bearer = auth.data.session.accessToken;
       const card = await api.getCard(apiOrigin, bearer, orgId);
       if (card.suspended) return { ok: false, error: "org_suspended" };
+      if (card.pricing) {
+        const closed = proCheckoutClosedRefusal(card.pricing);
+        if (closed) return closed;
+        const detail = await api.getOrg(apiOrigin, bearer, orgId);
+        if (detail.role !== "owner") return { ok: false, error: "owner_only — only an Owner of the Org can subscribe." };
+        const incorporation = card.incorporation;
+        if (!incorporation) return incorporationNeededRefusal(orgId, false);
+        if (!incorporation.terms_current) return incorporationNeededRefusal(orgId, true);
+        const closedPlaces = await api.getClosedIncorporations(apiOrigin).catch(() => [] as string[]);
+        if (closedPlaces.includes(incorporation.code)) return purchaseRegionClosedRefusal(incorporation.code);
+        if (opts.agreeAutoRenewal !== true) {
+          return { ok: false, error: "purchase_terms_not_accepted", human: proReviewHuman(card.acceptance, lang) };
+        }
+        const cer = await runPasskeyCeremony({
+          origins: auth.data.origins,
+          bearer,
+          statement: orgProCheckoutStatement({
+            org: orgId,
+            customerTerms: card.acceptance.customer_terms_version,
+            dpa: card.acceptance.dpa_version,
+          }),
+          displayHint: "Subscribe to Pro",
+          openBrowserFlag,
+        });
+        const proof = await cer.wait();
+        let url: string;
+        try {
+          ({ url } = await api.postProCheckout(apiOrigin, bearer, orgId, { agreeAutoRenewal: true, uiLocale: lang, receipt: proof }));
+        } catch (e) {
+          const refusal = checkoutRefusal(e, { orgId, incorporation: incorporation.code });
+          if (refusal) return refusal;
+          throw e;
+        }
+        return openCheckout(() => assertStripeCheckoutBrowserUrl(url));
+      }
       const signature = card.capabilities?.signature;
       const open = offer === "bundle" ? signature?.bundle_checkout_open : signature?.checkout_open;
       if (!signature || open !== true) {
@@ -652,30 +719,7 @@ export function createSetupClient(options: CreateSetupClientOptions = {}): Setup
         if (refusal) return refusal;
         throw e;
       }
-      let checkoutUrl: string;
-      try {
-        checkoutUrl = assertCardCheckoutBrowserUrl(url);
-      } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : "checkout_url_rejected" };
-      }
-      if (openBrowserFlag) {
-        try {
-          await openBrowser(checkoutUrl);
-        } catch {
-          // Even when the browser cannot be opened, the checked URL is still returned
-        }
-      }
-      return {
-        ok: true,
-        data: {
-          url: checkoutUrl,
-          human: {
-            needs_human: "payment",
-            message: "Complete card checkout in the browser. Then poll clavis_setup_status.",
-            open_url: checkoutUrl,
-          },
-        },
-      };
+      return openCheckout(() => assertCardCheckoutBrowserUrl(url));
     },
 
     async appRegister(args) {
