@@ -189,6 +189,7 @@ clavis lex-subject-erase <orgId> <subject>
 ### What this CLI covers
 
 - `clavis status` returns the Org, apps, host confirmation, the use declaration, the app's accepted regions (`accepted_regions` only when the list is narrowed), the plan for an Org on Free and Pro (`plan`, `plan_status`), the signature card (`signature_card_blockers` is what holds it back) and the place of incorporation. Check the ledger subscription on developers.
+- Commands that use the login session, `clavis status` included, send it only to the origins it was saved with at `clavis login`. To use other origins, log in again with them.
 - `clavis card-checkout` opens checkout for Pro, or for the signature card on the earlier card plans. Subscribe to the ledger card on developers.
 - `--use` on `declaration-set` accepts `signature` and `ledger`. The CLI takes one per run, and that declaration replaces the previous one. To declare more than one feature for one app, use the `uses` array in MCP, or developers.
 - `clavis policy-bootstrap <orgId>` creates the Org policy, with a passkey. `app-register` runs it for you, so you need it on its own only when the policy is missing. A policy already in place returns `already_active: true` and opens no passkey.
